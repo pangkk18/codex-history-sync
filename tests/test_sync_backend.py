@@ -1,0 +1,155 @@
+import json
+import sqlite3
+import tarfile
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from sync_backend import (
+    ModelSettings,
+    load_model_settings,
+    resolve_paths,
+    restore_backup,
+    sync_history,
+)
+
+
+class SyncBackendTests(unittest.TestCase):
+    def test_load_model_settings_from_config(self):
+        with TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config.toml"
+            config.write_text('model_provider = "anthropic"\nmodel = "claude-sonnet-4-5"\n')
+
+            settings = load_model_settings(config)
+
+            self.assertEqual(settings.provider, "anthropic")
+            self.assertEqual(settings.model, "claude-sonnet-4-5")
+
+    def test_sync_updates_database_rollout_and_index(self):
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(tmp)
+            paths.home.mkdir(parents=True, exist_ok=True)
+            paths.config.write_text('model_provider = "openai"\nmodel = "gpt-5.1-codex"\n')
+            paths.sessions_dir.mkdir()
+            day_dir = paths.sessions_dir / "2026" / "05" / "13"
+            day_dir.mkdir(parents=True)
+            rollout = day_dir / "rollout-test.jsonl"
+            rollout.write_text(
+                json.dumps(
+                    {
+                        "type": "session_meta",
+                        "id": "session-1",
+                        "payload": {
+                            "model_provider": "old",
+                            "model": "old-model",
+                        },
+                    }
+                )
+                + "\n"
+                + json.dumps({"type": "event", "message": "keep me"})
+                + "\n"
+            )
+            paths.session_index.write_text(
+                json.dumps(
+                    {
+                        "id": "session-1",
+                        "model_provider": "old",
+                        "model": "old-model",
+                    }
+                )
+                + "\n"
+            )
+
+            connection = sqlite3.connect(paths.state_db)
+            connection.execute(
+                "CREATE TABLE threads (id TEXT PRIMARY KEY, model_provider TEXT, model TEXT)"
+            )
+            connection.execute("INSERT INTO threads VALUES ('session-1', 'old', 'old-model')")
+            connection.commit()
+            connection.close()
+
+            stats = sync_history(paths, load_model_settings(paths.config))
+
+            self.assertEqual(stats.db_threads_updated, 1)
+            self.assertEqual(stats.rollout_files_updated, 1)
+            self.assertEqual(stats.index_rows_updated, 1)
+            self.assertIsNotNone(stats.backup_path)
+            self.assertTrue(stats.backup_path.exists())
+
+            connection = sqlite3.connect(paths.state_db)
+            row = connection.execute(
+                "SELECT model_provider, model FROM threads WHERE id = 'session-1'"
+            ).fetchone()
+            connection.close()
+            self.assertEqual(row, ("openai", "gpt-5.1-codex"))
+
+            rollout_meta = json.loads(rollout.read_text().splitlines()[0])
+            self.assertEqual(rollout_meta["payload"]["model_provider"], "openai")
+            self.assertEqual(rollout_meta["payload"]["model"], "gpt-5.1-codex")
+
+            index_meta = json.loads(paths.session_index.read_text().splitlines()[0])
+            self.assertEqual(index_meta["model_provider"], "openai")
+            self.assertEqual(index_meta["model"], "gpt-5.1-codex")
+
+    def test_dry_run_does_not_modify_files(self):
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(tmp)
+            paths.home.mkdir(parents=True, exist_ok=True)
+            paths.sessions_dir.mkdir()
+            rollout = paths.sessions_dir / "rollout-test.jsonl"
+            original = json.dumps({"type": "session_meta", "model_provider": "old", "model": "old"})
+            rollout.write_text(original + "\n")
+
+            stats = sync_history(
+                paths,
+                ModelSettings(provider="openai", model="gpt-5"),
+                dry_run=True,
+            )
+
+            self.assertEqual(stats.rollout_files_updated, 1)
+            self.assertEqual(rollout.read_text(), original + "\n")
+            self.assertIsNone(stats.backup_path)
+
+    def test_sync_creates_missing_session_index_from_database(self):
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(tmp)
+            paths.home.mkdir(parents=True, exist_ok=True)
+            paths.config.write_text('model_provider = "openai"\nmodel = "gpt-5.5"\n')
+
+            connection = sqlite3.connect(paths.state_db)
+            connection.execute(
+                "CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT, updated_at INTEGER, archived INTEGER, model_provider TEXT, model TEXT)"
+            )
+            connection.execute(
+                "INSERT INTO threads VALUES ('session-1', 'Test Session', 1760000000, 0, 'old', 'old-model')"
+            )
+            connection.commit()
+            connection.close()
+
+            self.assertFalse(paths.session_index.exists())
+
+            stats = sync_history(paths, load_model_settings(paths.config))
+
+            self.assertEqual(stats.index_rows_updated, 1)
+            self.assertTrue(paths.session_index.exists())
+
+            index_meta = json.loads(paths.session_index.read_text().splitlines()[0])
+            self.assertEqual(index_meta["id"], "session-1")
+            self.assertEqual(index_meta["thread_name"], "Test Session")
+
+    def test_restore_rejects_path_traversal(self):
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(tmp)
+            paths.home.mkdir(parents=True, exist_ok=True)
+            backup = paths.home / "bad.tar.gz"
+            with tarfile.open(backup, "w:gz") as archive:
+                outside = paths.home / "outside.txt"
+                outside.write_text("bad")
+                archive.add(outside, arcname="../outside.txt")
+
+            with self.assertRaisesRegex(Exception, "outside CODEX_HOME"):
+                restore_backup(paths, backup)
+
+
+if __name__ == "__main__":
+    unittest.main()
