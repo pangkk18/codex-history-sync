@@ -49,10 +49,17 @@ cd codex-history-sync
 python3 sync_backend.py --help
 ```
 
+也可以使用等价的 `help` 命令：
+
+```bash
+python3 sync_backend.py help
+```
+
 Windows PowerShell 中也可以使用：
 
 ```powershell
 py -3 .\sync_backend.py --help
+py -3 .\sync_backend.py help
 ```
 
 推荐按下面顺序使用。
@@ -156,6 +163,7 @@ Windows PowerShell 中可将下面命令里的 `python3 sync_backend.py` 替换�
 
 | 命令 | 作用 | 是否写入文件 |
 | --- | --- | --- |
+| `python3 sync_backend.py help` | 查看全局帮助 | 否 |
 | `python3 sync_backend.py status` | 查看当前配置和文件路径 | 否 |
 | `python3 sync_backend.py sync --dry-run` | 试运行同步，统计会修改的内容 | 否 |
 | `python3 sync_backend.py sync` | 正式同步历史会话 | 是 |

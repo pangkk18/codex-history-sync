@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import sqlite3
@@ -10,6 +12,7 @@ from sync_backend import (
     ModelSettings,
     create_backup,
     load_model_settings,
+    main,
     resolve_paths,
     restore_backup,
     sync_history,
@@ -18,6 +21,19 @@ from sync_backend import (
 
 
 class SyncBackendTests(unittest.TestCase):
+    def test_main_help_command_prints_global_help(self):
+        output = io.StringIO()
+
+        with contextlib.redirect_stdout(output):
+            exit_code = main(["help"])
+
+        self.assertEqual(exit_code, 0)
+        help_text = output.getvalue()
+        self.assertIn("usage: codex-history-sync", help_text)
+        self.assertIn("status", help_text)
+        self.assertIn("sync", help_text)
+        self.assertIn("restore", help_text)
+
     def test_resolve_paths_expands_environment_variables(self):
         with TemporaryDirectory() as tmp:
             previous = os.environ.get("CODEX_TEST_HOME")

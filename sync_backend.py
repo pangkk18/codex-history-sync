@@ -540,8 +540,16 @@ def build_parser() -> argparse.ArgumentParser:
     restore_parser.add_argument("backup", help="Path to a backup created by this tool.")
     restore_parser.set_defaults(func=command_restore)
 
+    help_parser = subparsers.add_parser("help", help="Show this help message and exit.")
+    help_parser.set_defaults(func=command_help, parser=parser)
+
     parser.set_defaults(func=command_sync)
     return parser
+
+
+def command_help(args: argparse.Namespace) -> int:
+    args.parser.print_help()
+    return 0
 
 
 def command_status(args: argparse.Namespace) -> int:
