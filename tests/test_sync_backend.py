@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 import tarfile
 import unittest
@@ -7,14 +8,31 @@ from tempfile import TemporaryDirectory
 
 from sync_backend import (
     ModelSettings,
+    create_backup,
     load_model_settings,
     resolve_paths,
     restore_backup,
     sync_history,
+    update_rollout_file,
 )
 
 
 class SyncBackendTests(unittest.TestCase):
+    def test_resolve_paths_expands_environment_variables(self):
+        with TemporaryDirectory() as tmp:
+            previous = os.environ.get("CODEX_TEST_HOME")
+            os.environ["CODEX_TEST_HOME"] = tmp
+            try:
+                paths = resolve_paths("$CODEX_TEST_HOME/.codex")
+            finally:
+                if previous is None:
+                    os.environ.pop("CODEX_TEST_HOME", None)
+                else:
+                    os.environ["CODEX_TEST_HOME"] = previous
+
+            self.assertEqual(paths.home, Path(tmp) / ".codex")
+            self.assertEqual(paths.config, Path(tmp) / ".codex" / "config.toml")
+
     def test_load_model_settings_from_config(self):
         with TemporaryDirectory() as tmp:
             config = Path(tmp) / "config.toml"
@@ -149,6 +167,78 @@ class SyncBackendTests(unittest.TestCase):
 
             with self.assertRaisesRegex(Exception, "outside CODEX_HOME"):
                 restore_backup(paths, backup)
+
+    def test_restore_backup_restores_regular_files(self):
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(tmp)
+            paths.home.mkdir(parents=True, exist_ok=True)
+            paths.config.write_text('model_provider = "openai"\n')
+            backup = create_backup(paths)
+            paths.config.write_text('model_provider = "changed"\n')
+
+            restore_backup(paths, backup)
+
+            self.assertEqual(paths.config.read_text(), 'model_provider = "openai"\n')
+
+    def test_backup_uses_posix_archive_names(self):
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(tmp)
+            paths.home.mkdir(parents=True, exist_ok=True)
+            day_dir = paths.sessions_dir / "2026" / "05" / "13"
+            day_dir.mkdir(parents=True)
+            rollout = day_dir / "rollout-test.jsonl"
+            rollout.write_text("{}\n")
+
+            backup = create_backup(paths)
+
+            with tarfile.open(backup, "r:gz") as archive:
+                names = archive.getnames()
+            self.assertIn("sessions/2026/05/13/rollout-test.jsonl", names)
+            self.assertFalse(any("\\" in name for name in names))
+
+    def test_restore_rejects_windows_backslash_path_traversal(self):
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(tmp)
+            paths.home.mkdir(parents=True, exist_ok=True)
+            backup = paths.home / "bad.tar.gz"
+            with tarfile.open(backup, "w:gz") as archive:
+                outside = paths.home / "outside.txt"
+                outside.write_text("bad")
+                archive.add(outside, arcname="..\\outside.txt")
+
+            with self.assertRaisesRegex(Exception, "outside CODEX_HOME"):
+                restore_backup(paths, backup)
+
+    def test_restore_rejects_windows_drive_like_member(self):
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(tmp)
+            paths.home.mkdir(parents=True, exist_ok=True)
+            backup = paths.home / "bad.tar.gz"
+            with tarfile.open(backup, "w:gz") as archive:
+                outside = paths.home / "outside.txt"
+                outside.write_text("bad")
+                archive.add(outside, arcname="C:/outside.txt")
+
+            with self.assertRaisesRegex(Exception, "outside CODEX_HOME"):
+                restore_backup(paths, backup)
+
+    def test_atomic_rollout_write_preserves_lf_newlines(self):
+        with TemporaryDirectory() as tmp:
+            rollout = Path(tmp) / "rollout-test.jsonl"
+            rollout.write_text(
+                json.dumps({"type": "session_meta", "model_provider": "old", "model": "old"})
+                + "\n",
+                newline="\n",
+            )
+
+            changed = update_rollout_file(
+                rollout,
+                ModelSettings(provider="openai", model="gpt-5"),
+            )
+
+            self.assertTrue(changed)
+            self.assertNotIn(b"\r\n", rollout.read_bytes())
+            self.assertIn(b"\n", rollout.read_bytes())
 
 
 if __name__ == "__main__":

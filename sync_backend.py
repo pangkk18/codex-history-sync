@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synchronize Codex history metadata on Linux, Ubuntu, and macOS.
+"""Synchronize Codex history metadata on Windows, Linux, and macOS.
 
 Codex stores the selected model/provider in multiple places:
 
@@ -25,7 +25,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
 try:
@@ -85,7 +85,8 @@ class SyncStats:
 
 
 def resolve_paths(codex_home: str | None = None) -> CodexPaths:
-    home = Path(codex_home or os.environ.get("CODEX_HOME", "~/.codex")).expanduser()
+    home_value = codex_home or os.environ.get("CODEX_HOME", "~/.codex")
+    home = Path(os.path.expandvars(home_value)).expanduser()
     return CodexPaths(
         home=home,
         config=home / "config.toml",
@@ -167,9 +168,13 @@ def create_backup(paths: CodexPaths) -> Path:
     with tarfile.open(backup_path, "w:gz") as archive:
         for file_path in _backup_candidates(paths):
             if file_path.exists():
-                archive.add(file_path, arcname=file_path.relative_to(paths.home))
+                archive.add(file_path, arcname=_archive_name(paths, file_path))
 
     return backup_path
+
+
+def _archive_name(paths: CodexPaths, file_path: Path) -> str:
+    return file_path.relative_to(paths.home).as_posix()
 
 
 def _backup_candidates(paths: CodexPaths) -> Iterable[Path]:
@@ -187,7 +192,7 @@ def list_backups(paths: CodexPaths) -> list[Path]:
 
 
 def restore_backup(paths: CodexPaths, backup_path: Path) -> None:
-    backup_path = backup_path.expanduser()
+    backup_path = Path(os.path.expandvars(str(backup_path))).expanduser()
     if not backup_path.exists():
         raise SyncError(f"Backup not found: {backup_path}")
     if not tarfile.is_tarfile(backup_path):
@@ -195,11 +200,52 @@ def restore_backup(paths: CodexPaths, backup_path: Path) -> None:
 
     with tarfile.open(backup_path, "r:gz") as archive:
         for member in archive.getmembers():
-            target = (paths.home / member.name).resolve()
-            home = paths.home.resolve()
-            if target != home and home not in target.parents:
-                raise SyncError(f"Refusing to restore path outside CODEX_HOME: {member.name}")
-        archive.extractall(paths.home)
+            _validate_restore_member(paths, member)
+        for member in archive.getmembers():
+            target = _restore_target(paths, member.name)
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            source = archive.extractfile(member)
+            if source is None:
+                raise SyncError(f"Unable to read backup member: {member.name}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with source, target.open("wb") as output:
+                shutil.copyfileobj(source, output)
+            if member.mode:
+                try:
+                    target.chmod(member.mode)
+                except OSError:
+                    pass
+
+
+def _validate_restore_member(paths: CodexPaths, member: tarfile.TarInfo) -> None:
+    if not (member.isfile() or member.isdir()):
+        raise SyncError(f"Refusing to restore non-regular backup member: {member.name}")
+    _restore_target(paths, member.name)
+
+
+def _restore_target(paths: CodexPaths, member_name: str) -> Path:
+    normalized_name = member_name.replace("\\", "/")
+    posix_path = PurePosixPath(normalized_name)
+    parts = posix_path.parts
+    if (
+        not normalized_name
+        or posix_path.is_absolute()
+        or ".." in parts
+        or _has_windows_drive_prefix(parts)
+    ):
+        raise SyncError(f"Refusing to restore path outside CODEX_HOME: {member_name}")
+
+    target = (paths.home.joinpath(*parts)).resolve()
+    home = paths.home.resolve()
+    if target != home and home not in target.parents:
+        raise SyncError(f"Refusing to restore path outside CODEX_HOME: {member_name}")
+    return target
+
+
+def _has_windows_drive_prefix(parts: tuple[str, ...]) -> bool:
+    return bool(parts and len(parts[0]) == 2 and parts[0][1] == ":" and parts[0][0].isalpha())
 
 
 def sync_history(paths: CodexPaths, settings: ModelSettings, *, dry_run: bool = False) -> SyncStats:
@@ -453,7 +499,7 @@ def _atomic_write_text(path: Path, content: str) -> None:
     fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     temp_path = Path(temp_name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(content)
         if path.exists():
             shutil.copystat(path, temp_path, follow_symlinks=False)
@@ -468,7 +514,7 @@ def _atomic_write_text(path: Path, content: str) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="codex-history-sync",
-        description="Synchronize Codex history model/provider metadata on Linux, Ubuntu, and macOS.",
+        description="Synchronize Codex history model/provider metadata on Windows, Linux, and macOS.",
     )
     parser.add_argument(
         "--codex-home",

@@ -1,6 +1,6 @@
 # Codex History Sync
 
-一个面向 Linux、Ubuntu 和 macOS 的 Codex 历史会话同步工具。它没有 UI，只提供命令行，适合在服务器、开发机或脚本环境中直接运行。
+一个面向 Windows、Linux、Ubuntu 和 macOS 的 Codex 历史会话同步工具。它没有 UI，只提供命令行，适合在服务器、开发机或脚本环境中直接运行。
 
 这个工具用于把当前 Codex 配置中的模型信息同步到历史会话元数据中，解决历史会话列表、索引或会话文件里显示的 `model_provider` / `model` 与当前配置不一致的问题。
 
@@ -15,7 +15,7 @@ Codex 的历史元数据通常散落在这些位置：
 
 ## 特性
 
-- 支持 Linux、Ubuntu 和 macOS。
+- 支持 Windows、Linux、Ubuntu 和 macOS。
 - 无第三方依赖，只需要 Python。
 - 自动读取 `CODEX_HOME`，未设置时使用 `~/.codex`。
 - 支持同步 SQLite 历史数据库、会话 JSONL 和全局会话索引。
@@ -49,12 +49,24 @@ cd codex-history-sync
 python3 sync_backend.py --help
 ```
 
+Windows PowerShell 中也可以使用：
+
+```powershell
+py -3 .\sync_backend.py --help
+```
+
 推荐按下面顺序使用。
 
 ### 1. 查看当前 Codex 路径和模型配置
 
 ```bash
 python3 sync_backend.py status
+```
+
+Windows PowerShell：
+
+```powershell
+py -3 .\sync_backend.py status
 ```
 
 这个命令不会修改任何文件，只会显示：
@@ -72,12 +84,24 @@ python3 sync_backend.py status
 python3 sync_backend.py sync --dry-run
 ```
 
+Windows PowerShell：
+
+```powershell
+py -3 .\sync_backend.py sync --dry-run
+```
+
 `--dry-run` 不会写入任何文件，只会统计哪些内容需要更新。建议第一次使用时先运行这个命令。
 
 ### 3. 正式同步历史会话
 
 ```bash
 python3 sync_backend.py sync
+```
+
+Windows PowerShell：
+
+```powershell
+py -3 .\sync_backend.py sync
 ```
 
 正式同步时，工具会先自动创建备份，然后更新：
@@ -106,6 +130,12 @@ Backup: /home/you/.codex/history-sync-backups/codex-history-20260513-230037.tar.
 python3 sync_backend.py --codex-home ~/.codex sync
 ```
 
+Windows PowerShell：
+
+```powershell
+py -3 .\sync_backend.py --codex-home "$env:USERPROFILE\.codex" sync
+```
+
 也可以使用环境变量：
 
 ```bash
@@ -113,7 +143,16 @@ export CODEX_HOME=/path/to/codex-home
 python3 sync_backend.py sync
 ```
 
+Windows PowerShell：
+
+```powershell
+$env:CODEX_HOME = "$env:USERPROFILE\.codex"
+py -3 .\sync_backend.py sync
+```
+
 ## 命令说明
+
+Windows PowerShell 中可将下面命令里的 `python3 sync_backend.py` 替换为 `py -3 .\sync_backend.py`。
 
 | 命令 | 作用 | 是否写入文件 |
 | --- | --- | --- |
@@ -177,6 +216,12 @@ python3 sync_backend.py restore ~/.codex/history-sync-backups/codex-history-YYYY
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 ```
 
+Windows PowerShell：
+
+```powershell
+py -3 -m unittest discover -s tests -v
+```
+
 查看命令行帮助：
 
 ```bash
@@ -184,6 +229,12 @@ python3 sync_backend.py --help
 ```
 
 ## 常见路径
+
+Windows 的默认 Codex 数据目录通常是：
+
+```text
+C:\Users\you\.codex
+```
 
 Linux/Ubuntu 和 macOS 的默认 Codex 数据目录通常都是：
 
