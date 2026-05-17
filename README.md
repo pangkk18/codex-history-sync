@@ -19,6 +19,7 @@ Codex 的历史元数据通常散落在这些位置：
 - 无第三方依赖，只需要 Python。
 - 自动读取 `CODEX_HOME`，未设置时使用 `~/.codex`。
 - 支持同步 SQLite 历史数据库、会话 JSONL 和全局会话索引。
+- 重建会话索引时会保留工作目录、Git 分支、提交哈希和远端地址等历史上下文。
 - 支持 `--dry-run` 试运行。
 - 正式写入前自动创建 `tar.gz` 备份。
 - 支持列出备份和从备份恢复。
@@ -117,6 +118,8 @@ py -3 .\sync_backend.py sync
 - `~/.codex/sessions/**/rollout-*.jsonl`
 - `~/.codex/session_index.jsonl`
 
+同步 `session_index.jsonl` 时会从数据库保留这些历史上下文字段：`cwd`、`git_branch`、`git_sha`、`git_origin_url`、`rollout_path`，并补齐 `git.branch`、`git.commit_hash`、`git.repository_url`。
+
 命令输出示例：
 
 ```text
@@ -213,6 +216,7 @@ python3 sync_backend.py restore ~/.codex/history-sync-backups/codex-history-YYYY
 
 - `sync --dry-run` 只统计会修改的内容，不写入文件。
 - `sync` 写入前会备份 `config.toml`、`state_5.sqlite`、`session_index.jsonl` 和所有 `rollout-*.jsonl`。
+- `session_index.jsonl` 重建时会尽量保留已有额外字段，包括 Git 分支相关信息。
 - JSONL 文件使用原子写入，避免中途失败导致文件被截断。
 - `restore` 会拒绝释放备份中指向 `CODEX_HOME` 之外的路径。
 

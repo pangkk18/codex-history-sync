@@ -171,6 +171,112 @@ class SyncBackendTests(unittest.TestCase):
             self.assertEqual(index_meta["id"], "session-1")
             self.assertEqual(index_meta["thread_name"], "Test Session")
 
+    def test_sync_preserves_git_metadata_in_generated_session_index(self):
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(tmp)
+            paths.home.mkdir(parents=True, exist_ok=True)
+            paths.config.write_text('model_provider = "openai"\nmodel = "gpt-5.5"\n')
+
+            connection = sqlite3.connect(paths.state_db)
+            connection.execute(
+                "CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT, updated_at INTEGER, archived INTEGER, model_provider TEXT, model TEXT, cwd TEXT, git_branch TEXT, git_sha TEXT, git_origin_url TEXT, rollout_path TEXT)"
+            )
+            connection.execute(
+                "INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "session-1",
+                    "Git Session",
+                    1760000000,
+                    0,
+                    "old",
+                    "old-model",
+                    "/repo/codex-history-sync",
+                    "main",
+                    "abc123",
+                    "git@gitee.com:duke/codex-history-sync.git",
+                    "sessions/2026/05/17/rollout-session-1.jsonl",
+                ),
+            )
+            connection.commit()
+            connection.close()
+
+            sync_history(paths, load_model_settings(paths.config))
+
+            index_meta = json.loads(paths.session_index.read_text().splitlines()[0])
+            self.assertEqual(index_meta["cwd"], "/repo/codex-history-sync")
+            self.assertEqual(index_meta["git_branch"], "main")
+            self.assertEqual(index_meta["git_sha"], "abc123")
+            self.assertEqual(index_meta["git_origin_url"], "git@gitee.com:duke/codex-history-sync.git")
+            self.assertEqual(index_meta["rollout_path"], "sessions/2026/05/17/rollout-session-1.jsonl")
+            self.assertEqual(
+                index_meta["git"],
+                {
+                    "branch": "main",
+                    "commit_hash": "abc123",
+                    "repository_url": "git@gitee.com:duke/codex-history-sync.git",
+                },
+            )
+
+    def test_sync_keeps_existing_session_index_fields_while_adding_git_metadata(self):
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(tmp)
+            paths.home.mkdir(parents=True, exist_ok=True)
+            paths.config.write_text('model_provider = "openai"\nmodel = "gpt-5.5"\n')
+            paths.session_index.write_text(
+                json.dumps(
+                    {
+                        "id": "session-1",
+                        "thread_name": "Existing Name",
+                        "custom_field": "keep-me",
+                        "git": {"dirty": True},
+                    }
+                )
+                + "\n"
+            )
+
+            connection = sqlite3.connect(paths.state_db)
+            connection.execute(
+                "CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT, updated_at INTEGER, archived INTEGER, model_provider TEXT, model TEXT, git_branch TEXT, git_sha TEXT)"
+            )
+            connection.execute(
+                "INSERT INTO threads VALUES ('session-1', 'Database Name', 1760000000, 0, 'old', 'old-model', 'feature/history', 'def456')"
+            )
+            connection.commit()
+            connection.close()
+
+            sync_history(paths, load_model_settings(paths.config))
+
+            index_meta = json.loads(paths.session_index.read_text().splitlines()[0])
+            self.assertEqual(index_meta["thread_name"], "Existing Name")
+            self.assertEqual(index_meta["custom_field"], "keep-me")
+            self.assertEqual(index_meta["git"]["dirty"], True)
+            self.assertEqual(index_meta["git"]["branch"], "feature/history")
+            self.assertEqual(index_meta["git"]["commit_hash"], "def456")
+
+    def test_sync_does_not_add_empty_git_object_to_session_index(self):
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(tmp)
+            paths.home.mkdir(parents=True, exist_ok=True)
+            paths.config.write_text('model_provider = "openai"\nmodel = "gpt-5.5"\n')
+
+            connection = sqlite3.connect(paths.state_db)
+            connection.execute(
+                "CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT, updated_at INTEGER, archived INTEGER, model_provider TEXT, model TEXT, git_branch TEXT, git_sha TEXT, git_origin_url TEXT)"
+            )
+            connection.execute(
+                "INSERT INTO threads VALUES ('session-1', 'No Git Session', 1760000000, 0, 'old', 'old-model', '', '', '')"
+            )
+            connection.commit()
+            connection.close()
+
+            sync_history(paths, load_model_settings(paths.config))
+
+            index_meta = json.loads(paths.session_index.read_text().splitlines()[0])
+            self.assertNotIn("git", index_meta)
+            self.assertNotIn("git_branch", index_meta)
+            self.assertNotIn("git_sha", index_meta)
+            self.assertNotIn("git_origin_url", index_meta)
+
     def test_restore_rejects_path_traversal(self):
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(tmp)

@@ -426,6 +426,9 @@ def _read_index_entries_from_database(
             selected.append("title")
         if "updated_at" in columns:
             selected.append("updated_at")
+        for column in ("cwd", "git_branch", "git_sha", "git_origin_url", "rollout_path"):
+            if column in columns:
+                selected.append(column)
         where_sql = "WHERE archived = 0" if "archived" in columns else ""
         rows = connection.execute(
             f"SELECT {', '.join(selected)} FROM threads {where_sql} ORDER BY id ASC"
@@ -446,8 +449,32 @@ def _read_index_entries_from_database(
         existing["id"] = thread_id
         existing["thread_name"] = str(existing.get("thread_name") or title)
         existing["updated_at"] = updated_at
+        _apply_thread_metadata(existing, row)
         entries.append(existing)
     return entries
+
+
+def _apply_thread_metadata(entry: dict[str, Any], row: sqlite3.Row) -> None:
+    row_keys = set(row.keys())
+    for key in ("cwd", "git_branch", "git_sha", "git_origin_url", "rollout_path"):
+        if key in row_keys and row[key]:
+            entry[key] = str(row[key])
+
+    git_metadata = {
+        "branch": entry.get("git_branch"),
+        "commit_hash": entry.get("git_sha"),
+        "repository_url": entry.get("git_origin_url"),
+    }
+    git_metadata = {
+        key: str(value)
+        for key, value in git_metadata.items()
+        if value
+    }
+    if git_metadata:
+        existing_git = entry.get("git")
+        git = dict(existing_git) if isinstance(existing_git, dict) else {}
+        git.update(git_metadata)
+        entry["git"] = git
 
 
 def _iso_utc_from_unix(value: Any) -> str:
