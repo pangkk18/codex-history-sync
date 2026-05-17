@@ -1,5 +1,7 @@
 # Codex History Sync
 
+[English](README_EN.md) | 简体中文
+
 一个面向 Windows、Linux、Ubuntu 和 macOS 的 Codex 历史会话同步工具。它没有 UI，只提供命令行，适合在服务器、开发机或脚本环境中直接运行。
 
 这个工具用于把当前 Codex 配置中的模型信息同步到历史会话元数据中，解决历史会话列表、索引或会话文件里显示的 `model_provider` / `model` 与当前配置不一致的问题。
